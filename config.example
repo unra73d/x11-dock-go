@@ -1,0 +1,27 @@
+# Copy to ~/.config/fridock/config. Reload with: pkill -HUP -x fridock
+
+position = left
+icon_size = 48
+autohide = true
+fill = true
+show_delay = 50
+hide_delay = 600
+animation = 120
+tooltips = true
+icon_theme = hicolor
+
+# #rrggbb or #rrggbbaa; the last two digits are opacity
+background = #181a20b0
+highlight = #ffffff30
+accent = #8fc7ff
+text = #eeeeee
+
+# Apps are named by their .desktop file. Widgets: clock, battery, keyboard
+item = firefox
+item = pcmanfm
+item = clock
+item = battery
+item = keyboard
+
+# Custom icon: a path, or a name from the icon theme
+# icon.firefox = ~/.icons/my-firefox.png
