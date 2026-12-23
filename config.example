@@ -16,13 +16,14 @@ highlight = #ffffff30
 accent = #8fc7ff
 text = #eeeeee
 
-# Apps are named by their .desktop file. Widgets: clock, battery, keyboard, wifi
+# Apps are named by their .desktop file. Widgets: clock, battery, keyboard, wifi, volume
 item = firefox
 item = pcmanfm
 item = clock
 item = battery
 item = keyboard
 item = wifi
+item = volume
 
 # Right-click menu: menu.<item> = Label | shell command
 # Use menu.* for every app. Widgets can have a menu too.

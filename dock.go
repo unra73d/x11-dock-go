@@ -22,7 +22,7 @@ import (
 	"golang.org/x/image/draw"
 )
 
-// Item is one slot: an app, or a widget (clock, battery, keyboard).
+// Item is one slot: an app, or a widget (clock, battery, keyboard, wifi, volume).
 type Item struct {
 	widget string
 	app    *App
@@ -64,9 +64,10 @@ type Dock struct {
 
 	wifi     wifiState
 	wifiSeen wifiLook
+	volume   volumeState
 	posts    chan func() // results of background work
 
-	showT, hideT, tickT, wifiT *time.Timer
+	showT, hideT, tickT, wifiT, volumeT *time.Timer
 }
 
 func newTimer() *time.Timer { t := time.NewTimer(time.Hour); t.Stop(); return t }
@@ -80,7 +81,7 @@ func newDock(cfg *Config, path string) (*Dock, error) {
 	scr := xproto.Setup(c).DefaultScreen(c)
 	d := &Dock{x: &X{Conn: c, root: scr.Root, atoms: map[string]xproto.Atom{}}, cfg: cfg, path: path, hover: -1,
 		clients: map[xproto.Window]*client{}, showT: newTimer(), hideT: newTimer(), tickT: newTimer(), wifiT: newTimer(),
-		posts: make(chan func())}
+		volumeT: newTimer(), posts: make(chan func())}
 
 	// Extensions register their events in a shared map, so set them up before selecting any.
 	hasRandr := randr.Init(c) == nil
@@ -147,7 +148,7 @@ func (d *Dock) apply() {
 	for _, s := range d.cfg.Items {
 		it := &Item{pinned: true}
 		switch s {
-		case "clock", "battery", "keyboard", "wifi":
+		case "clock", "battery", "keyboard", "wifi", "volume":
 			it.widget = s
 		default:
 			it.app = findApp(s)
@@ -163,6 +164,7 @@ func (d *Dock) apply() {
 	if d.xkb != nil {
 		d.group = d.xkb.group()
 	}
+	d.syncVolume()
 	d.readClients()
 	d.readActive()
 	d.hide()
@@ -397,6 +399,7 @@ func (d *Dock) show() {
 		d.refreshWifi()
 		d.pollWifi()
 	}
+	d.pollVolume()
 	if d.cfg.Autohide {
 		d.hideT.Reset(d.cfg.HideDelay) // in case the pointer has already gone
 	}
@@ -407,6 +410,7 @@ func (d *Dock) hide() {
 	d.hideT.Stop()
 	d.tickT.Stop()
 	d.wifiT.Stop()
+	d.volumeT.Stop()
 	d.setHover(-1)
 	if d.shown {
 		d.animate(false)
@@ -521,6 +525,8 @@ func (d *Dock) render() *image.RGBA {
 			d.drawKeyboard(img, at)
 		case "wifi":
 			d.drawWifi(img, at)
+		case "volume":
+			d.drawVolume(img, at)
 		default:
 			drawIcon(img, it.icon, at)
 		}
@@ -700,6 +706,11 @@ func (d *Dock) setHover(i int) {
 		}
 	case "keyboard":
 		text = "Keyboard layout"
+	case "volume":
+		text = "Volume"
+		if !d.volume.ok {
+			text = "Volume: no answer from wpctl"
+		}
 	case "wifi":
 		look := d.wifiLook()
 		switch {
@@ -778,6 +789,10 @@ func (d *Dock) click(e xproto.ButtonPressEvent) {
 		if n := len(d.layouts()); e.Detail == 1 && n > 0 && d.xkb != nil {
 			d.xkb.lock((d.group + 1) % n)
 		}
+		return
+	}
+	if it.widget == "volume" {
+		d.clickVolume(byte(e.Detail))
 		return
 	}
 	if it.widget != "" {

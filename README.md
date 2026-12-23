@@ -7,7 +7,7 @@ libraries.
 - Launcher and window list in one: an open app highlights its own icon.
   Apps that are not in the dock get a temporary icon.
 - Auto-hide, transparency, custom icons, tooltips.
-- Clock, battery, keyboard layout and Wi-Fi widgets.
+- Clock, battery, keyboard layout, Wi-Fi and volume widgets.
 - Uses about 10 MB of memory, and does not wake up on its own while hidden.
 
 ## Build
@@ -37,6 +37,8 @@ After editing the config, reload it with `pkill -HUP -x fridock`.
 | Wheel | Switch between the app's windows |
 | Left click on the keyboard widget | Next layout |
 | Left click on the Wi-Fi widget | Its menu, the same as right click |
+| Left click on the volume widget | Mute or unmute |
+| Wheel on the volume widget | Change the volume by 5% |
 
 ## Menu
 
@@ -73,6 +75,12 @@ The file holds passwords, so make it readable by root only (`chmod 600`).
 Turning Wi-Fi off and on needs write access to `/dev/rfkill`.
 
 WPA-Enterprise and WEP networks can be joined only if they are already set up.
+
+## Volume
+
+`item = volume` shows the volume of the default output in percent, crossed out
+when muted. The wheel does not go above 100%. It needs PipeWire with WirePlumber
+and uses `wpctl`.
 
 ## Icons
 

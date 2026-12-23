@@ -60,6 +60,8 @@ func main() {
 			done()
 		case <-d.wifiT.C:
 			d.pollWifi()
+		case <-d.volumeT.C:
+			d.pollVolume()
 		case <-d.showT.C:
 			d.show()
 		case <-d.hideT.C:
