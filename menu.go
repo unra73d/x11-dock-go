@@ -16,6 +16,7 @@ import (
 
 const (
 	menuPx     = 14
+	hintPx     = 11
 	menuPad    = 6
 	menuRow    = 26
 	menuSep    = 9
@@ -27,15 +28,19 @@ const (
 // Command is a custom menu entry from the config.
 type Command struct{ Label, Shell string }
 
-// entry is one menu line; one without an action is a separator.
+// entry is one menu line. Without an action it is plain text, and without a label a separator.
 type entry struct {
 	label  string
+	hint   string // shown on the right
 	mark   bool
+	dim    bool
 	danger bool
-	run    func(t xproto.Timestamp)
+	run    func(t uint32) // t is the X time of the click
 }
 
 type Menu struct {
+	item    *Item
+	prompt  *Prompt // replaces the entries when set
 	entries []entry
 	rect    image.Rectangle // on the screen
 	hover   int
@@ -89,9 +94,16 @@ func (d *Dock) menuEntries(it *Item) (list []entry) {
 			title = it.name
 		}
 		wins = append(wins, entry{label: title, mark: w == d.active,
-			run: func(t xproto.Timestamp) { d.activate(w, t) }})
+			run: func(t uint32) { d.activate(w, xproto.Timestamp(t)) }})
 	}
 	section(wins)
+
+	var nets []entry
+	if it.widget == "wifi" {
+		var actions []entry
+		actions, nets = d.wifiEntries(it)
+		section(actions)
+	}
 
 	var custom []entry
 	cmds := d.cfg.Menu[it.menuID()]
@@ -99,13 +111,14 @@ func (d *Dock) menuEntries(it *Item) (list []entry) {
 		cmds = append(slices.Clone(cmds), d.cfg.Menu["*"]...)
 	}
 	for _, c := range cmds {
-		custom = append(custom, entry{label: c.Label, run: func(xproto.Timestamp) {
+		custom = append(custom, entry{label: c.Label, run: func(uint32) {
 			if err := start("", "/bin/sh", "-c", c.Shell); err != nil {
 				log.Printf("menu command %q: %v", c.Label, err)
 			}
 		}})
 	}
 	section(custom)
+	section(nets)
 
 	var std []entry
 	if it.app != nil {
@@ -113,18 +126,18 @@ func (d *Dock) menuEntries(it *Item) (list []entry) {
 		if len(it.wins) > 0 {
 			label = "New window"
 		}
-		std = append(std, entry{label: label, run: func(xproto.Timestamp) { d.launch(it) }})
+		std = append(std, entry{label: label, run: func(uint32) { d.launch(it) }})
 	}
 	if n := len(it.wins); n > 0 {
 		wins, label := slices.Clone(it.wins), "Close"
 		if n > 1 {
 			label = fmt.Sprintf("Close all (%d)", n)
 		}
-		std = append(std, entry{label: label, run: func(t xproto.Timestamp) {
+		std = append(std, entry{label: label, run: func(t uint32) {
 			for _, w := range wins {
-				d.x.ask(w, "_NET_CLOSE_WINDOW", uint32(t), 2)
+				d.x.ask(w, "_NET_CLOSE_WINDOW", t, 2)
 			}
-		}}, entry{label: "Force quit", danger: true, run: func(xproto.Timestamp) {
+		}}, entry{label: "Force quit", danger: true, run: func(uint32) {
 			for _, w := range wins {
 				d.x.kill(w)
 			}
@@ -164,26 +177,62 @@ func (x *X) kill(w xproto.Window) {
 }
 
 func (e entry) height() int {
-	if e.run == nil {
+	if e.label == "" {
 		return menuSep
 	}
 	return menuRow
 }
 
+func (d *Dock) indexOf(it *Item) int { return slices.Index(d.items, it) }
+
 func (d *Dock) openMenu(i int, t xproto.Timestamp) {
-	list := d.menuEntries(d.items[i])
+	it := d.items[i]
+	if it.widget == "wifi" {
+		d.scanWifi()
+	}
+	list, w, h := d.layoutMenu(it)
 	if len(list) == 0 {
 		return
 	}
-	d.setHover(-1)
-	w, h := 120, 2*menuPad
+	d.showMenu(&Menu{item: it, entries: list, hover: -1, rect: d.beside(i, w, h)}, t)
+}
+
+func (d *Dock) layoutMenu(it *Item) (list []entry, w, h int) {
+	list = d.menuEntries(it)
+	w, h = 120, 2*menuPad
 	for j := range list {
 		list[j].label = d.fonts.clip(list[j].label, menuPx, d.screen.Dx()/4)
-		w = max(w, d.fonts.width(list[j].label, menuPx)+menuIndent+2*menuPad+8)
+		lw := d.fonts.width(list[j].label, menuPx) + menuIndent + 2*menuPad + 8
+		if list[j].hint != "" {
+			lw += d.fonts.width(list[j].hint, hintPx) + 16
+		}
+		w = max(w, lw)
 		h += list[j].height()
 	}
-	m := &Menu{entries: list, hover: -1, rect: d.beside(i, w, h)}
+	return list, w, h
+}
 
+// updateMenu rebuilds the open menu. The top edge stays put if the screen has room.
+func (d *Dock) updateMenu() {
+	m, s := d.menu, d.screen
+	list, w, h := d.layoutMenu(m.item)
+	at := image.Pt(m.rect.Min.X, max(s.Min.Y, min(m.rect.Min.Y, s.Max.Y-h)))
+	switch d.cfg.Position {
+	case "right":
+		at.X = m.rect.Max.X - w
+	case "bottom":
+		at.Y = max(s.Min.Y, m.rect.Max.Y-h)
+	}
+	at.X = max(s.Min.X, min(at.X, s.Max.X-w))
+	m.entries, m.rect = list, image.Rect(at.X, at.Y, at.X+w, at.Y+h)
+	m.hover, m.armed = -1, false // whatever was under the pointer may have moved
+	d.move(d.menuWin, m.rect)
+	d.drawMenu()
+}
+
+// showMenu puts m on the screen and takes over the pointer and the keyboard.
+func (d *Dock) showMenu(m *Menu, t xproto.Timestamp) {
+	d.setHover(-1)
 	d.move(d.menuWin, m.rect)
 	xproto.ConfigureWindow(d.x.Conn, d.menuWin, xproto.ConfigWindowStackMode, []uint32{xproto.StackModeAbove})
 	xproto.MapWindow(d.x.Conn, d.menuWin)
@@ -203,6 +252,11 @@ func (d *Dock) closeMenu() {
 	if d.menu == nil {
 		return
 	}
+	if p := d.menu.prompt; p != nil {
+		clear(p.text)
+	} else if d.menu.item.widget == "wifi" {
+		d.wifi.err = "" // it has been seen now
+	}
 	d.menu = nil
 	xproto.UngrabKeyboard(d.x.Conn, 0)
 	xproto.UngrabPointer(d.x.Conn, 0)
@@ -218,11 +272,16 @@ func (d *Dock) drawMenu() {
 	bg := d.cfg.Background
 	bg.A = 0xf0
 	roundRect(img, img.Rect, 8, bg)
+	if m.prompt != nil {
+		d.drawPrompt(img)
+		d.x.put(d.menuWin, d.menuGC, img)
+		return
+	}
 	y := menuPad
 	for i, e := range m.entries {
 		row := image.Rect(menuPad, y, img.Rect.Dx()-menuPad, y+e.height())
 		y = row.Max.Y
-		if e.run == nil {
+		if e.label == "" {
 			mid := row.Min.Y + menuSep/2
 			roundRect(img, image.Rect(row.Min.X+4, mid, row.Max.X-4, mid+1), 0, d.cfg.Highlight)
 			continue
@@ -235,10 +294,17 @@ func (d *Dock) drawMenu() {
 			roundRect(img, image.Rect(row.Min.X+7, cy-3, row.Min.X+13, cy+3), 3, d.cfg.Accent)
 		}
 		col := d.cfg.Text
+		if e.dim {
+			col.A = 0x90
+		}
 		if e.danger {
 			col = color.NRGBA{0xff, 0x7b, 0x72, 0xff}
 		}
 		d.fonts.left(img, e.label, row.Min.X+menuIndent, cy, menuPx, col)
+		if e.hint != "" {
+			col.A = 0x90
+			d.fonts.left(img, e.hint, row.Max.X-8-d.fonts.width(e.hint, hintPx), cy, hintPx, col)
+		}
 	}
 	d.x.put(d.menuWin, d.menuGC, img)
 }
@@ -286,12 +352,16 @@ func (d *Dock) menuEvent(ev any) bool {
 		if i := m.at(e.EventX, e.EventY); m.armed && i >= 0 && e.Detail == 1 {
 			run := m.entries[i].run
 			d.closeMenu()
-			run(e.Time)
+			run(uint32(e.Time))
 		}
 	case xproto.KeyPressEvent:
 		if e.Detail == escapeKey {
 			d.closeMenu()
+		} else if m.prompt != nil {
+			d.promptKey(e)
 		}
+	case xproto.SelectionNotifyEvent:
+		d.paste()
 	case xproto.EnterNotifyEvent, xproto.LeaveNotifyEvent:
 	case xproto.ExposeEvent:
 		if e.Window != d.menuWin {

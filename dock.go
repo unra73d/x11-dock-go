@@ -62,7 +62,11 @@ type Dock struct {
 	group int
 	menu  *Menu // nil when closed
 
-	showT, hideT, tickT *time.Timer
+	wifi     wifiState
+	wifiSeen wifiLook
+	posts    chan func() // results of background work
+
+	showT, hideT, tickT, wifiT *time.Timer
 }
 
 func newTimer() *time.Timer { t := time.NewTimer(time.Hour); t.Stop(); return t }
@@ -75,7 +79,8 @@ func newDock(cfg *Config, path string) (*Dock, error) {
 	}
 	scr := xproto.Setup(c).DefaultScreen(c)
 	d := &Dock{x: &X{Conn: c, root: scr.Root, atoms: map[string]xproto.Atom{}}, cfg: cfg, path: path, hover: -1,
-		clients: map[xproto.Window]*client{}, showT: newTimer(), hideT: newTimer(), tickT: newTimer()}
+		clients: map[xproto.Window]*client{}, showT: newTimer(), hideT: newTimer(), tickT: newTimer(), wifiT: newTimer(),
+		posts: make(chan func())}
 
 	// Extensions register their events in a shared map, so set them up before selecting any.
 	hasRandr := randr.Init(c) == nil
@@ -142,7 +147,7 @@ func (d *Dock) apply() {
 	for _, s := range d.cfg.Items {
 		it := &Item{pinned: true}
 		switch s {
-		case "clock", "battery", "keyboard":
+		case "clock", "battery", "keyboard", "wifi":
 			it.widget = s
 		default:
 			it.app = findApp(s)
@@ -388,6 +393,10 @@ func (d *Dock) show() {
 	xproto.MapWindow(d.x.Conn, d.win)
 	d.animate(true)
 	d.schedule()
+	if d.hasWidget("wifi") {
+		d.refreshWifi()
+		d.pollWifi()
+	}
 	if d.cfg.Autohide {
 		d.hideT.Reset(d.cfg.HideDelay) // in case the pointer has already gone
 	}
@@ -397,6 +406,7 @@ func (d *Dock) hide() {
 	d.closeMenu()
 	d.hideT.Stop()
 	d.tickT.Stop()
+	d.wifiT.Stop()
 	d.setHover(-1)
 	if d.shown {
 		d.animate(false)
@@ -509,6 +519,8 @@ func (d *Dock) render() *image.RGBA {
 			d.drawBattery(img, at)
 		case "keyboard":
 			d.drawKeyboard(img, at)
+		case "wifi":
+			d.drawWifi(img, at)
 		default:
 			drawIcon(img, it.icon, at)
 		}
@@ -605,14 +617,55 @@ func (d *Dock) layouts() []string {
 	return strings.Split(p[2], ",")
 }
 
-func (d *Dock) drawKeyboard(img *image.RGBA, r image.Rectangle) {
-	text, s := "?", r.Dx()
+// layoutName is the short name of the active layout, such as EN.
+func (d *Dock) layoutName() string {
+	text := "?"
 	if l := d.layouts(); d.group < len(l) {
 		text = strings.ToUpper(l[d.group])
 		if text == "US" || text == "GB" {
 			text = "EN"
 		}
 	}
+	return text
+}
+
+// pollWifi repaints the icon if the connection has changed, and runs only while the dock is visible.
+func (d *Dock) pollWifi() {
+	if !d.shown {
+		return
+	}
+	if now := d.wifiLook(); now != d.wifiSeen {
+		d.wifiSeen = now
+		d.refreshWifi()
+	}
+	d.wifiT.Reset(2 * time.Second)
+}
+
+type wifiLook struct{ on, connected bool }
+
+func (d *Dock) wifiLook() wifiLook { return wifiLook{readRadio().on, wifiConnected()} }
+
+func (d *Dock) drawWifi(img *image.RGBA, r image.Rectangle) {
+	look, s := d.wifiLook(), float64(r.Dx())
+	col := d.cfg.Text
+	switch {
+	case d.wifi.busy != "" && look.on:
+		col = d.cfg.Accent
+	case !look.on || !look.connected:
+		col.A = uint8(int(col.A) * 2 / 5)
+	}
+	fan(img, float64(r.Min.X)+s/2, float64(r.Min.Y)+s*.76, s, col)
+	if !look.on {
+		slash(img, r, s*.05, d.cfg.Text)
+	}
+	if d.wifi.err != "" {
+		q := r.Dx() / 5
+		roundRect(img, image.Rect(r.Max.X-q-2, r.Max.Y-q-4, r.Max.X-2, r.Max.Y-4), float64(q), color.NRGBA{0xe5, 0x48, 0x4d, 0xff})
+	}
+}
+
+func (d *Dock) drawKeyboard(img *image.RGBA, r image.Rectangle) {
+	text, s := d.layoutName(), r.Dx()
 	key := image.Rect(r.Min.X+s*6/100, r.Min.Y+s*18/100, r.Max.X-s*6/100, r.Max.Y-s*18/100)
 	line := max(2, s/20)
 	roundRect(img, key, float64(s)*.14, d.cfg.Text)
@@ -647,6 +700,22 @@ func (d *Dock) setHover(i int) {
 		}
 	case "keyboard":
 		text = "Keyboard layout"
+	case "wifi":
+		look := d.wifiLook()
+		switch {
+		case d.wifi.busy != "":
+			text = "Connecting to " + printable(d.wifi.busy) + "…"
+		case d.wifi.err != "":
+			text = "Wi-Fi: " + d.wifi.err
+		case !look.on:
+			text = "Wi-Fi is off"
+		case !look.connected:
+			text = "Wi-Fi: not connected"
+		case d.wifi.ssid != "":
+			text = "Wi-Fi: " + printable(d.wifi.ssid)
+		default:
+			text = "Wi-Fi: connected"
+		}
 	default:
 		if len(it.wins) == 1 {
 			text = d.x.title(it.wins[0])
@@ -701,7 +770,7 @@ func (d *Dock) click(e xproto.ButtonPressEvent) {
 		return
 	}
 	it := d.items[i]
-	if e.Detail == 3 {
+	if e.Detail == 3 || (e.Detail == 1 && it.widget == "wifi") {
 		d.openMenu(i, e.Time)
 		return
 	}
@@ -790,6 +859,9 @@ func (d *Dock) handle(ev xgb.Event) {
 		if e.kind == xkbStateNotify && int(e.group) != d.group {
 			d.group = int(e.group)
 			d.redraw()
+			if d.menu != nil && d.menu.prompt != nil {
+				d.drawMenu()
+			}
 		}
 	case randr.ScreenChangeNotifyEvent:
 		d.relayout()

@@ -56,6 +56,10 @@ func main() {
 				log.Fatal("lost the X connection")
 			}
 			d.handle(ev)
+		case done := <-d.posts:
+			done()
+		case <-d.wifiT.C:
+			d.pollWifi()
 		case <-d.showT.C:
 			d.show()
 		case <-d.hideT.C:

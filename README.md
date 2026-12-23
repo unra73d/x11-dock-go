@@ -7,8 +7,8 @@ libraries.
 - Launcher and window list in one: an open app highlights its own icon.
   Apps that are not in the dock get a temporary icon.
 - Auto-hide, transparency, custom icons, tooltips.
-- Clock, battery and keyboard layout widgets.
-- Uses about 10 MB of memory, and has no timers running while hidden.
+- Clock, battery, keyboard layout and Wi-Fi widgets.
+- Uses about 10 MB of memory, and does not wake up on its own while hidden.
 
 ## Build
 
@@ -36,6 +36,7 @@ After editing the config, reload it with `pkill -HUP -x fridock`.
 | Right click | Menu |
 | Wheel | Switch between the app's windows |
 | Left click on the keyboard widget | Next layout |
+| Left click on the Wi-Fi widget | Its menu, the same as right click |
 
 ## Menu
 
@@ -52,6 +53,26 @@ Add commands in the config. They run with `/bin/sh -c`:
 The name after `menu.` is the same as in `item`: a `.desktop` file name or a
 widget. For an app without a `.desktop` file, use its window class. `menu.*`
 adds the command to every app, but not to widgets.
+
+## Wi-Fi
+
+`item = wifi` shows whether Wi-Fi is connected. Opening its menu starts a scan.
+From the menu you can join a network, disconnect, and turn Wi-Fi off and on.
+
+The widget uses NetworkManager (through `nmcli`) if it is running, and the
+control socket of `wpa_supplicant` otherwise. The NetworkManager part has only
+been tested against a fake `nmcli`.
+
+For `wpa_supplicant`, the config file needs these two lines, and you must be in
+the group it names:
+
+    ctrl_interface=DIR=/run/wpa_supplicant GROUP=netdev
+    update_config=1
+
+The file holds passwords, so make it readable by root only (`chmod 600`).
+Turning Wi-Fi off and on needs write access to `/dev/rfkill`.
+
+WPA-Enterprise and WEP networks can be joined only if they are already set up.
 
 ## Icons
 

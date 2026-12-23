@@ -147,3 +147,35 @@ func letterIcon(fs *Fonts, name string, size int) *image.RGBA {
 	}
 	return img
 }
+
+// fan draws the Wi-Fi sign: a dot at (cx, cy) with three arcs above it.
+func fan(dst *image.RGBA, cx, cy, size float64, c color.NRGBA) {
+	half := size * .045
+	for y := int(cy - size*.7); y < int(cy+size*.1); y++ {
+		for x := int(cx - size/2); x < int(cx+size/2); x++ {
+			dx, dy := float64(x)+.5-cx, cy-float64(y)-.5
+			dist := math.Hypot(dx, dy)
+			cov := size*.065 + .5 - dist
+			for i := 1.; i <= 3; i++ {
+				edge := (dy-math.Abs(dx))*math.Sqrt2/2 + half + .5 // arcs span 90 degrees
+				cov = math.Max(cov, math.Min(half+.5-math.Abs(dist-size*.18*i), edge))
+			}
+			if cov > 0 && (image.Point{X: x, Y: y}).In(dst.Rect) {
+				blend(dst, x, y, c, math.Min(cov, 1))
+			}
+		}
+	}
+}
+
+// slash draws a diagonal line across r.
+func slash(dst *image.RGBA, r image.Rectangle, width float64, c color.NRGBA) {
+	in := r.Inset(r.Dx() / 5)
+	for y := in.Min.Y; y < in.Max.Y; y++ {
+		for x := in.Min.X; x < in.Max.X; x++ {
+			d := math.Abs(float64(x-in.Min.X)-float64(y-in.Min.Y)) / math.Sqrt2
+			if cov := width/2 + .5 - d; cov > 0 && (image.Point{X: x, Y: y}).In(dst.Rect) {
+				blend(dst, x, y, c, math.Min(cov, 1))
+			}
+		}
+	}
+}
