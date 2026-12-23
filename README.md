@@ -38,7 +38,7 @@ After editing the config, reload it with `pkill -HUP -x fridock`.
 | Left click on the keyboard widget | Next layout |
 | Left click on the Wi-Fi widget | Its menu, the same as right click |
 | Left click on the volume widget | Mute or unmute |
-| Wheel on the volume widget | Change the volume by 5% |
+| Wheel on the volume widget | Change the volume by 5%: down is louder, up is quieter |
 
 ## Menu
 
