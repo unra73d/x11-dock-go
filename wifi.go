@@ -398,7 +398,11 @@ func (d *Dock) wifiEntries(it *Item) (actions, nets []entry) {
 		actions = append(actions, entry{label: "Connecting to " + printable(st.busy) + "…", dim: true})
 	}
 	if radio.on && wifiConnected() {
-		actions = append(actions, entry{label: "Disconnect", run: func(uint32) {
+		label := "Disconnect"
+		if st.ssid != "" {
+			label += " from " + printable(st.ssid)
+		}
+		actions = append(actions, entry{label: label, run: func(uint32) {
 			d.wifiDo(func(b wifiBackend) error {
 				if b == nil {
 					return errNoWifi
