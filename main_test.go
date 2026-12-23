@@ -36,15 +36,16 @@ func TestConfig(t *testing.T) {
 		os.WriteFile(p, []byte(s), 0o600)
 		return loadConfig(p)
 	}
-	c, err := load("# comment\nposition = bottom\nbackground = #01020380\nitem = a\nitem = clock\nicon.a = /x.png\n")
+	c, err := load("# comment\nposition = bottom\nbackground = #01020380\nitem = a\nitem = clock\nicon.a = /x.png\nmenu.a = Two words | echo a | cat\nmenu.a = B | b=1\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Position != "bottom" || c.Background != (color.NRGBA{1, 2, 3, 0x80}) ||
-		!slices.Equal(c.Items, []string{"a", "clock"}) || c.Icons["a"] != "/x.png" {
+		!slices.Equal(c.Items, []string{"a", "clock"}) || c.Icons["a"] != "/x.png" ||
+		!slices.Equal(c.Menu["a"], []Command{{"Two words", "echo a | cat"}, {"B", "b=1"}}) {
 		t.Errorf("wrong config: %+v", c)
 	}
-	for _, bad := range []string{"nope = 1", "position = up", "icon_size = 5", "text = red", "hide_delay = -1", "junk"} {
+	for _, bad := range []string{"nope = 1", "position = up", "icon_size = 5", "text = red", "hide_delay = -1", "junk", "menu.a = x", "menu.a = | x"} {
 		if _, err := load(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}

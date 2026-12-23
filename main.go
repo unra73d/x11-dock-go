@@ -59,7 +59,7 @@ func main() {
 		case <-d.showT.C:
 			d.show()
 		case <-d.hideT.C:
-			if !d.pointerInside() {
+			if d.menu == nil && !d.pointerInside() {
 				d.hide()
 			}
 		case <-d.tickT.C:

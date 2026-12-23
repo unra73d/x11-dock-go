@@ -17,6 +17,7 @@ import (
 
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/randr"
+	"github.com/jezek/xgb/res"
 	"github.com/jezek/xgb/xproto"
 	"golang.org/x/image/draw"
 )
@@ -44,11 +45,11 @@ type Dock struct {
 	cfg  *Config
 	path string
 
-	win, edge, tip xproto.Window
-	gc, tipGC      xproto.Gcontext
-	screen         image.Rectangle
-	w, h           int
-	fonts          *Fonts
+	win, edge, tip, menuWin xproto.Window
+	gc, tipGC, menuGC       xproto.Gcontext
+	screen                  image.Rectangle
+	w, h                    int
+	fonts                   *Fonts
 
 	items   []*Item
 	clients map[xproto.Window]*client
@@ -59,6 +60,7 @@ type Dock struct {
 	shown bool
 	hover int
 	group int
+	menu  *Menu // nil when closed
 
 	showT, hideT, tickT *time.Timer
 }
@@ -72,11 +74,15 @@ func newDock(cfg *Config, path string) (*Dock, error) {
 		return nil, err
 	}
 	scr := xproto.Setup(c).DefaultScreen(c)
-	d := &Dock{x: &X{c, scr.Root, map[string]xproto.Atom{}}, cfg: cfg, path: path, hover: -1,
+	d := &Dock{x: &X{Conn: c, root: scr.Root, atoms: map[string]xproto.Atom{}}, cfg: cfg, path: path, hover: -1,
 		clients: map[xproto.Window]*client{}, showT: newTimer(), hideT: newTimer(), tickT: newTimer()}
 
 	// Extensions register their events in a shared map, so set them up before selecting any.
 	hasRandr := randr.Init(c) == nil
+	if res.Init(c) == nil {
+		v, err := res.QueryVersion(c, 1, 2).Reply()
+		d.x.hasRes = err == nil && (v.ServerMajor > 1 || v.ServerMinor >= 2)
+	}
 	if d.xkb, err = newXkb(c); err != nil {
 		log.Print("keyboard widget disabled: ", err)
 	}
@@ -111,17 +117,19 @@ func newDock(cfg *Config, path string) (*Dock, error) {
 	d.win, d.gc = argb(0, xproto.EventMaskExposure|xproto.EventMaskEnterWindow|xproto.EventMaskLeaveWindow|
 		xproto.EventMaskPointerMotion|xproto.EventMaskButtonPress)
 	d.tip, d.tipGC = argb(1, 0)
+	d.menuWin, d.menuGC = argb(1, xproto.EventMaskExposure)
 	d.edge, _ = xproto.NewWindowId(c)
 	xproto.CreateWindow(c, 0, d.edge, scr.Root, 0, 0, 1, 1, 0, xproto.WindowClassInputOnly, 0,
 		xproto.CwOverrideRedirect|xproto.CwEventMask,
 		[]uint32{1, xproto.EventMaskEnterWindow | xproto.EventMaskLeaveWindow})
 
-	for _, w := range []xproto.Window{d.win, d.tip} {
+	for _, w := range []xproto.Window{d.win, d.tip, d.menuWin} {
 		d.x.setStr(w, "WM_CLASS", "STRING", "fridock\x00Fridock\x00")
 		d.x.setStr(w, "_NET_WM_NAME", "UTF8_STRING", "fridock")
 	}
 	d.x.set32(d.win, "_NET_WM_WINDOW_TYPE", xproto.AtomAtom, uint32(d.x.atom("_NET_WM_WINDOW_TYPE_DOCK")))
 	d.x.set32(d.tip, "_NET_WM_WINDOW_TYPE", xproto.AtomAtom, uint32(d.x.atom("_NET_WM_WINDOW_TYPE_TOOLTIP")))
+	d.x.set32(d.menuWin, "_NET_WM_WINDOW_TYPE", xproto.AtomAtom, uint32(d.x.atom("_NET_WM_WINDOW_TYPE_POPUP_MENU")))
 	d.x.set32(d.win, "WM_HINTS", xproto.AtomWmHints, 1, 0, 0, 0, 0, 0, 0, 0, 0) // never takes focus
 	d.apply()
 	return d, nil
@@ -386,6 +394,7 @@ func (d *Dock) show() {
 }
 
 func (d *Dock) hide() {
+	d.closeMenu()
 	d.hideT.Stop()
 	d.tickT.Stop()
 	d.setHover(-1)
@@ -650,13 +659,7 @@ func (d *Dock) setHover(i int) {
 
 func (d *Dock) showTip(text string, i int) {
 	const px, pad = 14, 8
-	limit := d.screen.Dx() / 3
-	if r := []rune(text); d.fonts.width(text, px) > limit {
-		for len(r) > 0 && d.fonts.width(string(r)+"…", px) > limit {
-			r = r[:len(r)-1]
-		}
-		text = string(r) + "…"
-	}
+	text = d.fonts.clip(text, px, d.screen.Dx()/3)
 	w, h := d.fonts.width(text, px)+2*pad, px+2*pad
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	bg := d.cfg.Background
@@ -664,6 +667,14 @@ func (d *Dock) showTip(text string, i int) {
 	roundRect(img, img.Rect, 6, bg)
 	d.fonts.center(img, text, w/2, h/2, px, w, d.cfg.Text)
 
+	d.move(d.tip, d.beside(i, w, h))
+	xproto.ConfigureWindow(d.x.Conn, d.tip, xproto.ConfigWindowStackMode, []uint32{xproto.StackModeAbove})
+	xproto.MapWindow(d.x.Conn, d.tip)
+	d.x.put(d.tip, d.tipGC, img)
+}
+
+// beside returns a w x h area next to item i, kept on the screen.
+func (d *Dock) beside(i, w, h int) image.Rectangle {
 	sl, s, t := d.slot(i), d.screen, d.thickness()
 	mid := sl.Min.Add(sl.Size().Div(2))
 	p := image.Pt(s.Min.X+(s.Dx()-d.w)/2+mid.X-w/2, s.Min.Y+(s.Dy()-d.h)/2+mid.Y-h/2)
@@ -678,10 +689,8 @@ func (d *Dock) showTip(text string, i int) {
 		p.Y = s.Max.Y - t - 6 - h
 	}
 	p.X = max(s.Min.X, min(p.X, s.Max.X-w))
-	d.move(d.tip, image.Rect(p.X, p.Y, p.X+w, p.Y+h))
-	xproto.ConfigureWindow(d.x.Conn, d.tip, xproto.ConfigWindowStackMode, []uint32{xproto.StackModeAbove})
-	xproto.MapWindow(d.x.Conn, d.tip)
-	d.x.put(d.tip, d.tipGC, img)
+	p.Y = max(s.Min.Y, min(p.Y, s.Max.Y-h))
+	return image.Rect(p.X, p.Y, p.X+w, p.Y+h)
 }
 
 // --- input ---
@@ -692,6 +701,10 @@ func (d *Dock) click(e xproto.ButtonPressEvent) {
 		return
 	}
 	it := d.items[i]
+	if e.Detail == 3 {
+		d.openMenu(i, e.Time)
+		return
+	}
 	if it.widget == "keyboard" {
 		if n := len(d.layouts()); e.Detail == 1 && n > 0 && d.xkb != nil {
 			d.xkb.lock((d.group + 1) % n)
@@ -704,9 +717,7 @@ func (d *Dock) click(e xproto.ButtonPressEvent) {
 	switch {
 	case e.Detail == 2 || (e.Detail == 1 && len(it.wins) == 0):
 		if it.app != nil {
-			if err := it.app.launch(); err != nil {
-				log.Printf("launch %s: %v", it.name, err)
-			}
+			d.launch(it)
 		}
 	case e.Detail == 1 || e.Detail == 4 || e.Detail == 5:
 		if len(it.wins) == 0 {
@@ -742,6 +753,9 @@ func (d *Dock) activate(w xproto.Window, t xproto.Timestamp) {
 }
 
 func (d *Dock) handle(ev xgb.Event) {
+	if d.menuEvent(ev) {
+		return
+	}
 	switch e := ev.(type) {
 	case xproto.EnterNotifyEvent:
 		if e.Event == d.edge {

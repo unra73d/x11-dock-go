@@ -27,7 +27,8 @@ type Config struct {
 	Accent     color.NRGBA
 	Text       color.NRGBA
 	Items      []string
-	Icons      map[string]string // item id -> icon name or path
+	Icons      map[string]string    // item id -> icon name or path
+	Menu       map[string][]Command // item id, or * for every app
 }
 
 func home() string { h, _ := os.UserHomeDir(); return h }
@@ -69,6 +70,7 @@ func loadConfig(path string) (*Config, error) {
 		Accent:     color.NRGBA{0x8f, 0xc7, 0xff, 0xff},
 		Text:       color.NRGBA{0xee, 0xee, 0xee, 0xff},
 		Icons:      map[string]string{},
+		Menu:       map[string][]Command{},
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -141,6 +143,15 @@ func (c *Config) set(k, v string) (err error) {
 	case "item":
 		c.Items = append(c.Items, v)
 	default:
+		if id, ok := strings.CutPrefix(k, "menu."); ok {
+			label, cmd, _ := strings.Cut(v, "|")
+			label, cmd = strings.TrimSpace(label), strings.TrimSpace(cmd)
+			if label == "" || cmd == "" {
+				return fmt.Errorf("expected %s = Label | command", k)
+			}
+			c.Menu[id] = append(c.Menu[id], Command{label, cmd})
+			return nil
+		}
 		id, ok := strings.CutPrefix(k, "icon.")
 		if !ok {
 			return fmt.Errorf("unknown key %q", k)

@@ -5,12 +5,10 @@ import (
 	"image"
 	_ "image/png"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"golang.org/x/image/draw"
 )
@@ -171,17 +169,7 @@ func (a *App) launch() error {
 	if a.Terminal {
 		args = append([]string{"x-terminal-emulator", "-e"}, args...)
 	}
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Dir = a.Dir
-	if cmd.Dir == "" {
-		cmd.Dir = home()
-	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go cmd.Wait()
-	return nil
+	return start(a.Dir, args...)
 }
 
 var sizeDir = regexp.MustCompile(`/(\d+)x\d+/`)

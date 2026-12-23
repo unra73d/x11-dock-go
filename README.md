@@ -33,8 +33,25 @@ After editing the config, reload it with `pkill -HUP -x fridock`.
 |---|---|
 | Left click | Start the app, focus it, switch to its next window, or minimize its only window |
 | Middle click | Start another instance |
+| Right click | Menu |
 | Wheel | Switch between the app's windows |
 | Left click on the keyboard widget | Next layout |
+
+## Menu
+
+The right-click menu has the app's open windows, your own commands, and
+"New window", "Close" and "Force quit". Force quit kills the process right
+away, so unsaved work is lost. Escape or a click outside closes the menu.
+
+Add commands in the config. They run with `/bin/sh -c`:
+
+    menu.firefox = Private window | firefox --private-window
+    menu.battery = Suspend | systemctl suspend
+    menu.* = Screenshot | scrot ~/screenshot.png
+
+The name after `menu.` is the same as in `item`: a `.desktop` file name or a
+widget. For an app without a `.desktop` file, use its window class. `menu.*`
+adds the command to every app, but not to widgets.
 
 ## Icons
 
@@ -47,5 +64,5 @@ its open window, or a tile with the first letter of its name.
 
 ## Limits
 
-No right-click menu and no drag and drop: the dock is edited in the config file.
+No drag and drop: the dock is edited in the config file.
 The edge trigger is off while a fullscreen window is active.

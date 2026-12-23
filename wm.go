@@ -13,6 +13,8 @@ type X struct {
 	*xgb.Conn
 	root  xproto.Window
 	atoms map[string]xproto.Atom
+
+	hasRes bool // the X-Resource extension can name a window's process
 }
 
 func (x *X) atom(name string) xproto.Atom {

@@ -23,5 +23,11 @@ item = clock
 item = battery
 item = keyboard
 
+# Right-click menu: menu.<item> = Label | shell command
+# Use menu.* for every app. Widgets can have a menu too.
+menu.firefox = Private window | firefox --private-window
+# menu.* = Screenshot | scrot ~/screenshot.png
+# menu.battery = Suspend | systemctl suspend
+
 # Custom icon: a path, or a name from the icon theme
 # icon.firefox = ~/.icons/my-firefox.png

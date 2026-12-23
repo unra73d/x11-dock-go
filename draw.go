@@ -62,18 +62,35 @@ func (fs *Fonts) width(s string, px int) int {
 	return 0
 }
 
+// clip shortens s with an ellipsis until it fits maxW.
+func (fs *Fonts) clip(s string, px, maxW int) string {
+	if fs.width(s, px) <= maxW {
+		return s
+	}
+	r := []rune(s)
+	for len(r) > 0 && fs.width(string(r)+"…", px) > maxW {
+		r = r[:len(r)-1]
+	}
+	return string(r) + "…"
+}
+
 // center draws s with its middle at (cx, cy); px is lowered until it fits maxW.
 func (fs *Fonts) center(dst *image.RGBA, s string, cx, cy, px, maxW int, c color.Color) {
 	for px > 7 && fs.width(s, px) > maxW {
 		px--
 	}
+	fs.left(dst, s, cx-fs.width(s, px)/2, cy, px, c)
+}
+
+// left draws s starting at x, with its capitals centered on cy.
+func (fs *Fonts) left(dst *image.RGBA, s string, x, cy, px int, c color.Color) {
 	f := fs.face(px)
 	if f == nil {
 		return
 	}
 	caps, _ := font.BoundString(f, "H")
 	d := font.Drawer{Dst: dst, Src: image.NewUniform(c), Face: f}
-	d.Dot = fixed.P(cx-fs.width(s, px)/2, cy-caps.Min.Y.Round()/2)
+	d.Dot = fixed.P(x, cy-caps.Min.Y.Round()/2)
 	d.DrawString(s)
 }
 
