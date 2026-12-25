@@ -20,6 +20,7 @@ type Config struct {
 	HideDelay  time.Duration
 	Animation  time.Duration
 	Tooltips   bool
+	Tray       bool // small widgets and tray icons at the end of the dock
 	IconTheme  string
 	Font       string
 	Background color.NRGBA
@@ -64,7 +65,7 @@ func loadConfig(path string) (*Config, error) {
 	c := &Config{
 		Position: "left", IconSize: 48, Autohide: true, Fill: true,
 		ShowDelay: 50 * time.Millisecond, HideDelay: 600 * time.Millisecond,
-		Animation: 120 * time.Millisecond, Tooltips: true, IconTheme: "hicolor",
+		Animation: 120 * time.Millisecond, Tooltips: true, Tray: true, IconTheme: "hicolor",
 		Background: color.NRGBA{0x18, 0x1a, 0x20, 0xb0},
 		Highlight:  color.NRGBA{0xff, 0xff, 0xff, 0x30},
 		Accent:     color.NRGBA{0x8f, 0xc7, 0xff, 0xff},
@@ -122,6 +123,8 @@ func (c *Config) set(k, v string) (err error) {
 		c.Fill, err = strconv.ParseBool(v)
 	case "tooltips":
 		c.Tooltips, err = strconv.ParseBool(v)
+	case "tray":
+		c.Tray, err = strconv.ParseBool(v)
 	case "show_delay":
 		err = ms(&c.ShowDelay)
 	case "hide_delay":

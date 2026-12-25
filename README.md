@@ -8,7 +8,8 @@ libraries.
   Apps that are not in the dock get a temporary icon.
 - Auto-hide, transparency, custom icons, tooltips.
 - Clock, battery, keyboard layout, Wi-Fi and volume widgets.
-- Uses about 10 MB of memory, and does not wake up on its own while hidden.
+- System tray for programs that run in the background.
+- Uses about 12 MB of memory, and does not wake up on its own while hidden.
 
 ## Build
 
@@ -56,6 +57,29 @@ The name after `menu.` is the same as in `item`: a `.desktop` file name or a
 widget. For an app without a `.desktop` file, use its window class. `menu.*`
 adds the command to every app, but not to widgets.
 
+## Tray
+
+The end of the dock is a tray: the widgets are small icons there, and the icons
+of programs that run in the background appear before them. The clock is always
+last. The background is less transparent under the tray. Battery and volume
+percentages are in the tooltips. `tray = false` in the config makes the widgets
+full-size items again and turns the program icons off.
+
+| Action | Result |
+|---|---|
+| Left click | Whatever the program does, usually showing its window |
+| Middle click, wheel | Passed to the program |
+| Right click | The program's menu |
+
+The tray uses the StatusNotifierItem protocol over D-Bus. Programs that know
+only the older XEmbed tray are not shown. Some programs, such as Claude, look
+for a tray only when they start, and drop their icon when the dock quits. Restart
+them after the dock if their icon is missing. Reloading the config is safe.
+Only one tray can run at a time; if there is another one, the dock leaves it alone.
+
+`icon.<id>` and `menu.<id>` work for tray icons too, where the id is the one the
+program reports.
+
 ## Wi-Fi
 
 `item = wifi` shows whether Wi-Fi is connected. Opening its menu starts a scan.
@@ -78,8 +102,8 @@ WPA-Enterprise and WEP networks can be joined only if they are already set up.
 
 ## Volume
 
-`item = volume` shows the volume of the default output in percent, crossed out
-when muted. The wheel does not go above 100%. It needs PipeWire with WirePlumber
+`item = volume` shows the volume of the default output, crossed out when muted.
+The number is in the tooltip, or in the dock itself with `tray = false`. The wheel does not go above 100%. It needs PipeWire with WirePlumber
 and uses `wpctl`.
 
 ## Icons

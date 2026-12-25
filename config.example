@@ -9,6 +9,8 @@ hide_delay = 600
 animation = 120
 tooltips = true
 icon_theme = hicolor
+# Small widgets and program icons (system tray) at the end of the dock
+tray = true
 
 # #rrggbb or #rrggbbaa; the last two digits are opacity
 background = #181a20b0

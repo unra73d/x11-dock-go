@@ -22,10 +22,11 @@ import (
 	"golang.org/x/image/draw"
 )
 
-// Item is one slot: an app, or a widget (clock, battery, keyboard, wifi, volume).
+// Item is one slot: an app, a widget (clock, battery, keyboard, wifi, volume), or a tray icon.
 type Item struct {
 	widget string
 	app    *App
+	tray   *trayIcon
 	name   string
 	icon   *image.RGBA
 	pinned bool
@@ -49,7 +50,7 @@ type Dock struct {
 	gc, tipGC, menuGC       xproto.Gcontext
 	screen                  image.Rectangle
 	w, h                    int
-	fonts                   *Fonts
+	fonts, thin             *Fonts // bold and regular
 
 	items   []*Item
 	clients map[xproto.Window]*client
@@ -65,6 +66,8 @@ type Dock struct {
 	wifi     wifiState
 	wifiSeen wifiLook
 	volume   volumeState
+	tray     *Tray // nil when it is off or not ready
+	trayBusy bool
 	posts    chan func() // results of background work
 
 	showT, hideT, tickT, wifiT, volumeT *time.Timer
@@ -143,7 +146,7 @@ func newDock(cfg *Config, path string) (*Dock, error) {
 
 // apply builds everything that depends on the config.
 func (d *Dock) apply() {
-	d.fonts = openFonts(d.cfg.Font)
+	d.fonts, d.thin = openFonts(d.cfg.Font, true), openFonts(d.cfg.Font, false)
 	d.items = nil
 	for _, s := range d.cfg.Items {
 		it := &Item{pinned: true}
@@ -165,6 +168,7 @@ func (d *Dock) apply() {
 		d.group = d.xkb.group()
 	}
 	d.syncVolume()
+	d.setupTray()
 	d.readClients()
 	d.readActive()
 	d.hide()
@@ -258,7 +262,7 @@ func (d *Dock) itemFor(c *client) (best *Item) {
 		s := 0
 		if it.app != nil {
 			s = it.app.score(c.instance, c.class)
-		} else if it.widget == "" && strings.EqualFold(it.class, c.class) {
+		} else if it.widget == "" && it.tray == nil && strings.EqualFold(it.class, c.class) {
 			s = 1
 		}
 		if s > top {
@@ -313,7 +317,7 @@ func (d *Dock) place() {
 		long = s.Dy()
 	}
 	if !d.cfg.Fill {
-		long = min(long, d.cell()*len(d.items)+d.cfg.IconSize/3)
+		long = min(long, d.wantLen())
 	}
 	r, e := s, s
 	switch d.cfg.Position {
@@ -358,24 +362,9 @@ func (d *Dock) move(w xproto.Window, r image.Rectangle) {
 
 func (d *Dock) cell() int { return d.cfg.IconSize + d.cfg.IconSize/4 }
 
-// slot returns the area of item i inside the dock window.
-func (d *Dock) slot(i int) image.Rectangle {
-	n := max(1, len(d.items))
-	long := d.w
-	if d.vertical() {
-		long = d.h
-	}
-	cell := min(d.cell(), long/n) // shrink when there are too many items
-	at := (long-cell*n)/2 + i*cell
-	if d.vertical() {
-		return image.Rect(0, at, d.w, at+cell)
-	}
-	return image.Rect(at, 0, at+cell, d.h)
-}
-
 func (d *Dock) itemAt(x, y int16) int {
-	for i := range d.items {
-		if (image.Point{int(x), int(y)}).In(d.slot(i)) {
+	for i, s := range d.layout().slots {
+		if (image.Point{int(x), int(y)}).In(s) {
 			return i
 		}
 	}
@@ -502,21 +491,50 @@ func (d *Dock) render() *image.RGBA {
 		rad = 0
 	}
 	roundRect(img, img.Rect, rad, d.cfg.Background)
+	lay := d.layout()
+	if lay.tray >= 0 {
+		d.shade(img, lay.tray)
+	}
 	for i, it := range d.items {
-		s := d.slot(i)
-		size := min(d.cfg.IconSize, s.Dx(), s.Dy())
+		s, size := lay.slots[i], d.cfg.IconSize
+		small := d.inTray(it)
+		if small {
+			size = d.smallIcon()
+		}
+		size = min(size, s.Dx(), s.Dy())
 		c := s.Min.Add(s.Size().Div(2))
 		at := image.Rect(c.X-size/2, c.Y-size/2, c.X-size/2+size, c.Y-size/2+size)
+		mark := at.Inset(-size / 12)
+		if small {
+			mark = s.Inset(1)
+			if it.widget == "clock" {
+				at = s.Inset(3)
+			}
+		}
 		active := slices.Contains(it.wins, d.active)
 		if active {
-			roundRect(img, at.Inset(-size/12), float64(size)/6, d.cfg.Highlight)
+			roundRect(img, mark, float64(size)/6, d.cfg.Highlight)
 		}
 		if i == d.hover {
 			h := d.cfg.Highlight
 			h.A /= 2
-			roundRect(img, at.Inset(-size/12), float64(size)/6, h)
+			roundRect(img, mark, float64(size)/6, h)
 		}
-		switch it.widget {
+		draw := it.widget
+		if small && draw != "" {
+			draw = "tray " + draw
+		}
+		switch draw {
+		case "tray clock":
+			d.trayClock(img, at)
+		case "tray battery":
+			d.trayBattery(img, at)
+		case "tray keyboard":
+			d.trayKeyboard(img, at)
+		case "tray wifi":
+			d.trayWifi(img, at)
+		case "tray volume":
+			d.trayVolume(img, at)
 		case "clock":
 			d.drawClock(img, at)
 		case "battery":
@@ -529,6 +547,9 @@ func (d *Dock) render() *image.RGBA {
 			d.drawVolume(img, at)
 		default:
 			drawIcon(img, it.icon, at)
+			if it.tray != nil && it.tray.props.status == "NeedsAttention" {
+				d.drawAttention(img, at)
+			}
 		}
 		d.drawMarks(img, s, it, active)
 	}
@@ -707,10 +728,7 @@ func (d *Dock) setHover(i int) {
 	case "keyboard":
 		text = "Keyboard layout"
 	case "volume":
-		text = "Volume"
-		if !d.volume.ok {
-			text = "Volume: no answer from wpctl"
-		}
+		text = d.volume.describe()
 	case "wifi":
 		look := d.wifiLook()
 		switch {
@@ -755,7 +773,7 @@ func (d *Dock) showTip(text string, i int) {
 
 // beside returns a w x h area next to item i, kept on the screen.
 func (d *Dock) beside(i, w, h int) image.Rectangle {
-	sl, s, t := d.slot(i), d.screen, d.thickness()
+	sl, s, t := d.layout().slots[i], d.screen, d.thickness()
 	mid := sl.Min.Add(sl.Size().Div(2))
 	p := image.Pt(s.Min.X+(s.Dx()-d.w)/2+mid.X-w/2, s.Min.Y+(s.Dy()-d.h)/2+mid.Y-h/2)
 	switch d.cfg.Position {
@@ -781,6 +799,10 @@ func (d *Dock) click(e xproto.ButtonPressEvent) {
 		return
 	}
 	it := d.items[i]
+	if it.tray != nil {
+		d.clickTray(i, e)
+		return
+	}
 	if e.Detail == 3 || (e.Detail == 1 && it.widget == "wifi") {
 		d.openMenu(i, e.Time)
 		return

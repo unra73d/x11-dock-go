@@ -45,7 +45,7 @@ func TestConfig(t *testing.T) {
 		!slices.Equal(c.Menu["a"], []Command{{"Two words", "echo a | cat"}, {"B", "b=1"}}) {
 		t.Errorf("wrong config: %+v", c)
 	}
-	for _, bad := range []string{"nope = 1", "position = up", "icon_size = 5", "text = red", "hide_delay = -1", "junk", "menu.a = x", "menu.a = | x"} {
+	for _, bad := range []string{"nope = 1", "position = up", "icon_size = 5", "text = red", "hide_delay = -1", "junk", "tray = maybe", "menu.a = x", "menu.a = | x"} {
 		if _, err := load(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}

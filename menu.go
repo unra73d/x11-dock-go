@@ -105,19 +105,7 @@ func (d *Dock) menuEntries(it *Item) (list []entry) {
 		section(actions)
 	}
 
-	var custom []entry
-	cmds := d.cfg.Menu[it.menuID()]
-	if it.widget == "" {
-		cmds = append(slices.Clone(cmds), d.cfg.Menu["*"]...)
-	}
-	for _, c := range cmds {
-		custom = append(custom, entry{label: c.Label, run: func(uint32) {
-			if err := start("", "/bin/sh", "-c", c.Shell); err != nil {
-				log.Printf("menu command %q: %v", c.Label, err)
-			}
-		}})
-	}
-	section(custom)
+	section(d.commandEntries(it))
 	section(nets)
 
 	var std []entry
@@ -144,6 +132,22 @@ func (d *Dock) menuEntries(it *Item) (list []entry) {
 		}})
 	}
 	section(std)
+	return list
+}
+
+// commandEntries are the item's own commands from the config.
+func (d *Dock) commandEntries(it *Item) (list []entry) {
+	cmds := d.cfg.Menu[it.menuID()]
+	if it.widget == "" && it.tray == nil {
+		cmds = append(slices.Clone(cmds), d.cfg.Menu["*"]...)
+	}
+	for _, c := range cmds {
+		list = append(list, entry{label: c.Label, run: func(uint32) {
+			if err := start("", "/bin/sh", "-c", c.Shell); err != nil {
+				log.Printf("menu command %q: %v", c.Label, err)
+			}
+		}})
+	}
 	return list
 }
 
@@ -190,15 +194,19 @@ func (d *Dock) openMenu(i int, t xproto.Timestamp) {
 	if it.widget == "wifi" {
 		d.scanWifi()
 	}
-	list, w, h := d.layoutMenu(it)
+	d.showEntries(i, d.menuEntries(it), t)
+}
+
+func (d *Dock) showEntries(i int, list []entry, t xproto.Timestamp) {
 	if len(list) == 0 {
 		return
 	}
-	d.showMenu(&Menu{item: it, entries: list, hover: -1, rect: d.beside(i, w, h)}, t)
+	w, h := d.layoutMenu(list)
+	d.showMenu(&Menu{item: d.items[i], entries: list, hover: -1, rect: d.beside(i, w, h)}, t)
 }
 
-func (d *Dock) layoutMenu(it *Item) (list []entry, w, h int) {
-	list = d.menuEntries(it)
+// layoutMenu shortens long labels and returns the size of the menu.
+func (d *Dock) layoutMenu(list []entry) (w, h int) {
 	w, h = 120, 2*menuPad
 	for j := range list {
 		list[j].label = d.fonts.clip(list[j].label, menuPx, d.screen.Dx()/4)
@@ -209,13 +217,14 @@ func (d *Dock) layoutMenu(it *Item) (list []entry, w, h int) {
 		w = max(w, lw)
 		h += list[j].height()
 	}
-	return list, w, h
+	return w, h
 }
 
 // updateMenu rebuilds the open menu. The top edge stays put if the screen has room.
 func (d *Dock) updateMenu() {
 	m, s := d.menu, d.screen
-	list, w, h := d.layoutMenu(m.item)
+	list := d.menuEntries(m.item)
+	w, h := d.layoutMenu(list)
 	at := image.Pt(m.rect.Min.X, max(s.Min.Y, min(m.rect.Min.Y, s.Max.Y-h)))
 	switch d.cfg.Position {
 	case "right":

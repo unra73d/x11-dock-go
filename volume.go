@@ -39,6 +39,16 @@ func wpctl(args ...string) (string, error) {
 	return string(out), err
 }
 
+func (v volumeLevel) describe() string {
+	switch {
+	case !v.ok:
+		return "Volume: no answer from wpctl"
+	case v.muted:
+		return fmt.Sprintf("Volume %d%%, muted", v.percent)
+	}
+	return fmt.Sprintf("Volume %d%%", v.percent)
+}
+
 // parseVolume reads the output of "wpctl get-volume", such as "Volume: 0.40 [MUTED]".
 func parseVolume(s string) (v volumeLevel) {
 	f := strings.Fields(s)
@@ -82,6 +92,9 @@ func (d *Dock) syncVolume() {
 			if now != d.volume.volumeLevel {
 				d.volume.volumeLevel = now
 				d.redraw()
+				if d.hover >= 0 && d.items[d.hover].widget == "volume" && d.cfg.Tooltips && d.menu == nil {
+					d.showTip(now.describe(), d.hover)
+				}
 			}
 			if d.volume.steps != 0 || d.volume.toggle {
 				d.syncVolume()

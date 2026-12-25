@@ -19,11 +19,16 @@ type Fonts struct {
 	faces map[int]font.Face
 }
 
-func openFonts(path string) *Fonts {
+// openFonts opens the given file, or else a system font in bold or regular weight.
+func openFonts(path string, bold bool) *Fonts {
 	fs := &Fonts{faces: map[int]font.Face{}}
 	paths := []string{path}
-	for _, p := range []string{"noto/NotoSans-Bold", "noto/NotoSans-SemiCondensedBold",
-		"dejavu/DejaVuSans-Bold", "liberation*/LiberationSans-Bold", "*/*Sans*Bold", "*/*"} {
+	names := []string{"noto/NotoSans-Regular", "dejavu/DejaVuSans", "liberation*/LiberationSans-Regular", "*/*Sans*Regular", "*/*"}
+	if bold {
+		names = []string{"noto/NotoSans-Bold", "noto/NotoSans-SemiCondensedBold",
+			"dejavu/DejaVuSans-Bold", "liberation*/LiberationSans-Bold", "*/*Sans*Bold", "*/*"}
+	}
+	for _, p := range names {
 		m, _ := filepath.Glob("/usr/share/fonts/truetype/" + p + ".ttf")
 		paths = append(paths, m...)
 	}
